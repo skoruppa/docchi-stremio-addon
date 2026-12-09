@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import sys
 import uuid
@@ -119,8 +120,19 @@ async def lifespan(app: FastAPI):
         count_after = await execute("SELECT COUNT(*) as cnt FROM translation_queue WHERE mal_id != '__migrated__'")
         logging.info(f"[Startup] Translation queue populated: {count_after[0]['cnt']} entries")
     logging.info(f"Starting Docchi Stremio Addon v{__version__}")
+    refresh_task = asyncio.create_task(_refresh_mapping_periodically())
     yield
-    # Shutdown (nothing needed)
+    refresh_task.cancel()
+
+
+async def _refresh_mapping_periodically():
+    """Re-run load_mapping so Redis mapping keys are reloaded before their TTL runs out."""
+    while True:
+        await asyncio.sleep(6 * 3600)
+        try:
+            await asyncio.to_thread(load_mapping)
+        except Exception as e:
+            logging.warning(f"[Mapping] Periodic refresh failed: {e}")
 
 
 app = FastAPI(lifespan=lifespan)

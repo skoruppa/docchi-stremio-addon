@@ -24,6 +24,10 @@ if not _redis_client:
 MAPPING_FILE = os.path.join(os.path.dirname(__file__), '../../data/anime-lists/anime-list-full.json')
 OVERRIDES_FILE = os.path.join(os.path.dirname(__file__), '../../data/mapping-overrides.json')
 _loaded = False
+MAPPING_TTL = 86400 * 7  # TTL of mapping keys in Redis (mal:, kitsu:, imdb:, tvdb:)
+# mapping:hash must expire before the data it describes, otherwise load_mapping()
+# keeps skipping the reload while the mapping keys are already gone.
+MAPPING_HASH_TTL = MAPPING_TTL - 86400
 _overrides: dict = {}  # mal_id (str) -> override fields
 
 
@@ -112,6 +116,9 @@ def _load_overrides():
 def load_mapping():
     """Load anime mapping from file to Redis or TinyDB (run once at startup)"""
     global _loaded
+    if _loaded and _redis_client and not _redis_client.exists('mapping:hash'):
+        # Hash expired: the mapping keys are about to expire too, reload them
+        _loaded = False
     if _loaded:
         _load_overrides()  # Reload overrides even if mapping already loaded
         return
@@ -119,7 +126,7 @@ def load_mapping():
     try:
         import hashlib
         import os as _os
-        MAPPING_SCHEMA_VERSION = "2"  # bump when _load_to_redis changes structure
+        MAPPING_SCHEMA_VERSION = "3"  # bump when _load_to_redis changes structure or to force a reload
         
         # Use file size + mtime as fast hash proxy (avoids reading 15MB into RAM)
         stat = _os.stat(MAPPING_FILE)
@@ -138,7 +145,7 @@ def load_mapping():
                 data = json.load(f)
             _load_to_redis(data)
             del data  # Free parsed data after loading to Redis
-            _redis_client.set('mapping:hash', file_hash)
+            _redis_client.setex('mapping:hash', MAPPING_HASH_TTL, file_hash)
             logging.info(f"Loaded anime mapping with hash: {file_hash[:8]}")
         else:
             with open(MAPPING_FILE, 'r') as f:
@@ -158,7 +165,7 @@ def load_mapping():
 def _load_to_redis(data):
     """Load only necessary fields to Redis with TTL"""
     pipe = _redis_client.pipeline()
-    ttl = 86400 * 7  # 7 days
+    ttl = MAPPING_TTL
     
     for item in data:
         mini = {}
