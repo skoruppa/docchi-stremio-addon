@@ -180,7 +180,7 @@ async def get_episode_tvdb_mapping(mal_id: int) -> dict | None:
 
             # The episode list of a different title would be mapped onto this one.
             details = await _fetch_anime_details(session, simkl_id)
-            if details and _is_other_entry(details, mal_id):
+            if not details or _is_other_entry(details, mal_id):
                 return None
 
             episodes_url = f"{SIMKL_URL}/anime/episodes/{simkl_id}"
